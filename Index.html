@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Time Echo — Эхо времени</title>
+
+<!-- Шрифты (загружаются из интернета в браузере игрока) -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+
+<style>
+  /* ====== ЦВЕТА И ОБЩИЙ СТИЛЬ (минимализм / тема времени) ====== */
+  :root{
+    --bg-0:#0c0e15;
+    --bg-1:#161b2b;
+    --ink:#e7ecf5;
+    --ink-soft:#8a93ad;
+    --amber:#ffb454;      /* игрок */
+    --cyan:#73d6ff;       /* эхо */
+    --mint:#7bf2c0;       /* нажатая кнопка / выход */
+    --coral:#ff6b6b;      /* закрытая дверь */
+    --panel:rgba(18,22,35,0.72);
+    --line:rgba(255,255,255,0.06);
+  }
+
+  *{ box-sizing:border-box; margin:0; padding:0; }
+
+  html,body{ height:100%; }
+
+  body{
+    font-family:'JetBrains Mono', ui-monospace, monospace;
+    color:var(--ink);
+    background:
+      radial-gradient(1200px 700px at 70% -10%, #1b2236 0%, transparent 60%),
+      radial-gradient(900px 600px at 10% 110%, #15243a 0%, transparent 55%),
+      var(--bg-0);
+    min-height:100svh;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    padding:1rem;
+    overflow:hidden;
+    -webkit-user-select:none; user-select:none;
+    -webkit-tap-highlight-color:transparent;
+  }
+
+  /* ====== СЦЕНА: сохраняет соотношение 16:9 и подстраивается под экран ====== */
+  .stage{
+    position:relative;
+    width:min(96vw, calc((100svh - 2rem) * (16 / 9)));
+    max-width:1120px;
+    aspect-ratio:16 / 9;
+    border-radius:18px;
+    overflow:hidden;
+    box-shadow:0 30px 80px -30px rgba(0,0,0,0.8), inset 0 0 0 1px rgba(255,255,255,0.05);
+    background:var(--bg-0);
+  }
+
+  canvas{ display:block; width:100%; height:100%; touch-action:none; }
+
+  /* лёгкое затемнение по краям для глубины */
+  .vignette{
+    position:absolute; inset:0; pointer-events:none;
+    box-shadow:inset 0 0 140px 10px rgba(0,0,0,0.55);
+    border-radius:18px;
+  }
+
+  /* ====== ВЕРХНЯЯ ПАНЕЛЬ (HUD) ====== */
+  .hud{
+    position:absolute; inset:0; pointer-events:none;
+    padding:clamp(0.6rem, 2vw, 1.1rem);
+    display:flex; justify-content:space-between; align-items:flex-start;
+  }
+  .timer{
+    background:var(--panel); backdrop-filter:blur(8px);
+    border:1px solid var(--line); border-radius:12px;
+    padding:0.5rem 0.8rem; line-height:1.25;
+  }
+  .timer .label{ font-size:clamp(0.55rem,1.4vw,0.7rem); letter-spacing:0.14em; text-transform:uppercase; color:var(--ink-soft); }
+  .timer .value{ font-size:clamp(1.1rem,3.4vw,1.7rem); font-weight:700; color:var(--cyan); }
+  .timer .echoes{ font-size:clamp(0.6rem,1.6vw,0.78rem); color:var(--ink-soft); margin-top:0.15rem; }
+
+  .btn-icon{
+    pointer-events:auto; cursor:pointer;
+    background:var(--panel); backdrop-filter:blur(8px);
+    border:1px solid var(--line); border-radius:12px;
+    color:var(--ink-soft); font-family:inherit; font-size:clamp(0.6rem,1.6vw,0.78rem);
+    padding:0.55rem 0.8rem; letter-spacing:0.08em; transition:color .2s, border-color .2s;
+  }
+  .btn-icon:hover{ color:var(--ink); border-color:rgba(255,255,255,0.18); }
+
+  /* подсказка снизу */
+  .hint{
+    position:absolute; left:50%; bottom:clamp(0.6rem,2.4vw,1.2rem); transform:translateX(-50%);
+    background:var(--panel); backdrop-filter:blur(8px);
+    border:1px solid var(--line); border-radius:999px;
+    padding:0.5rem 1rem; font-size:clamp(0.6rem,1.5vw,0.8rem); color:var(--ink-soft);
+    text-align:center; max-width:90%; transition:opacity .6s; pointer-events:none;
+  }
+  .hint b{ color:var(--mint); font-weight:700; }
+
+  /* ====== СЕНСОРНОЕ УПРАВЛЕНИЕ (только для тач-устройств) ====== */
+  .touch{ position:absolute; inset:0; pointer-events:none; display:none; }
+  .touch .pad{
+    position:absolute; bottom:clamp(1rem,4vw,2rem);
+    display:flex; gap:0.8rem; pointer-events:auto;
+  }
+  .touch .pad.left{ left:clamp(1rem,4vw,2rem); }
+  .touch .pad.right{ right:clamp(1rem,4vw,2rem); }
+  .tbtn{
+    width:clamp(56px,12vw,76px); height:clamp(56px,12vw,76px);
+    border-radius:18px; border:1px solid rgba(255,255,255,0.12);
+    background:rgba(255,255,255,0.06); backdrop-filter:blur(6px);
+    color:var(--ink); font-size:1.5rem; display:flex; align-items:center; justify-content:center;
+    touch-action:none; transition:background .12s, transform .12s;
+  }
+  .tbtn:active, .tbtn.active{ background:rgba(115,214,255,0.22); transform:scale(0.94); }
+  /* показываем сенсорные кнопки только на устройствах без мыши */
+  @media (hover: none) and (pointer: coarse){ .touch{ display:block; } }
+
+  /* ====== ЭКРАНЫ (старт / победа) ====== */
+  .overlay{
+    position:absolute; inset:0; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; text-align:center;
+    gap:1.1rem; padding:1.5rem;
+    background:radial-gradient(circle at 50% 40%, rgba(12,14,21,0.55), rgba(8,9,14,0.92));
+    backdrop-filter:blur(6px); z-index:5;
+  }
+  .overlay.hidden{ display:none; }
+  .title{
+    font-family:'Syne', sans-serif; font-weight:800;
+    font-size:clamp(2.2rem,8vw,4.4rem); letter-spacing:-0.02em; line-height:0.95;
+    background:linear-gradient(120deg, var(--amber), var(--mint), var(--cyan));
+    -webkit-background-clip:text; background-clip:text; color:transparent;
+  }
+  .subtitle{ color:var(--ink-soft); max-width:34ch; font-size:clamp(0.78rem,2vw,0.95rem); line-height:1.6; }
+  .keys{ display:flex; flex-wrap:wrap; gap:0.5rem; justify-content:center; margin-top:0.2rem; }
+  .key{
+    border:1px solid var(--line); border-radius:8px; padding:0.35rem 0.6rem;
+    font-size:clamp(0.62rem,1.6vw,0.78rem); color:var(--ink-soft); background:rgba(255,255,255,0.03);
+  }
+  .key b{ color:var(--ink); }
+  .play-btn{
+    margin-top:0.4rem; cursor:pointer; font-family:'Syne',sans-serif; font-weight:700;
+    font-size:clamp(0.95rem,2.6vw,1.15rem); letter-spacing:0.02em;
+    color:#0c0e15; background:linear-gradient(120deg,var(--mint),var(--cyan));
+    border:none; border-radius:12px; padding:0.85rem 1.8rem;
+    box-shadow:0 12px 30px -10px rgba(115,242,192,0.5); transition:transform .15s, box-shadow .15s;
+  }
+  .play-btn:hover{ transform:translateY(-2px); box-shadow:0 18px 40px -12px rgba(115,242,192,0.6); }
+  .play-btn:active{ transform:translateY(0); }
+  .win-time{ color:var(--mint); font-weight:700; font-size:clamp(1rem,3vw,1.3rem); }
+</style>
+</head>
+<body>
+
+  <div class="stage" id="stage">
+    <!-- Игровое поле рисуется на canvas -->
+    <canvas id="game"></canvas>
+    <div class="vignette"></div>
+
+    <!-- Интерфейс поверх игры -->
+    <div class="hud">
+      <div class="timer">
+        <div class="label">След. эхо через</div>
+        <div class="value" id="timer">10.0с</div>
+        <div class="echoes" id="echoCount">Эхо: 0</div>
+      </div>
+      <button class="btn-icon" id="restart">↻ Заново</button>
+    </div>
+
+    <div class="hint" id="hint">
+      Постойте на <b>кнопке</b> пару секунд, затем бегите к двери — через 10 сек <b>эхо</b> повторит нажатие.
+    </div>
+
+    <!-- Сенсорное управление для планшетов / телефонов -->
+    <div class="touch" id="touch">
+      <div class="pad left">
+        <div class="tbtn" data-key="left">◀</div>
+        <div class="tbtn" data-key="right">▶</div>
+      </div>
+      <div class="pad right">
+        <div class="tbtn" data-key="jump">⤒</div>
+      </div>
+    </div>
+
+    <!-- Стартовый экран -->
+    <div class="overlay" id="startScreen">
+      <h1 class="title">TIME&nbsp;ECHO</h1>
+      <p class="subtitle">
+        Каждые 10 секунд появляется ваше прозрачное <b style="color:var(--cyan)">эхо</b> —
+        оно в точности повторяет ваш путь из прошлого. Используйте эхо, чтобы удержать кнопку
+        и проскочить в открытую дверь к выходу.
+      </p>
+      <div class="keys">
+        <span class="key"><b>A · D</b> / ← →&nbsp; ходьба</span>
+        <span class="key"><b>W</b> / ↑ / Пробел&nbsp; прыжок</span>
+        <span class="key"><b>R</b>&nbsp; заново</span>
+      </div>
+      <button class="play-btn" id="startBtn">Начать игру</button>
+    </div>
+
+    <!-- Экран победы -->
+    <div class="overlay hidden" id="winScreen">
+      <h1 class="title">Выход найден!</h1>
+      <p class="subtitle">Вы синхронизировались с собственным прошлым и прошли уровень.</p>
+      <p class="win-time" id="winStats"></p>
+      <button class="play-btn" id="replayBtn">Играть снова</button>
+    </div>
+  </div>
+
+<script>
+/* =========================================================================
+   TIME ECHO — однофайловый 2D-платформер
+   Главная механика: позиция игрока записывается каждый кадр. Раз в 10 секунд
+   появляется "эхо" — призрак, который проигрывает записанный путь с задержкой.
+   Эхо (как и игрок) может стоять на кнопке и держать дверь открытой.
+   ========================================================================= */
+
+// ---------- Константы мира и физики ----------
+const W = 960, H = 540;            // внутреннее разрешение игры (логические пиксели)
+const STEP_MS = 1000 / 60;         // длительность одного шага симуляции (мс)
+const DT = 1 / 60;                 // тот же шаг в секундах — для физики
+const GRAVITY = 1400;              // ускорение свободного падения (px/с²)
+const MOVE = 235;                  // скорость ходьбы (px/с)
+const JUMP = -545;                 // начальная скорость прыжка (вверх)
+const MAX_FALL = 1200;             // ограничение скорости падения
+const PW = 28, PH = 28;            // размеры персонажа
+
+const ECHO_INTERVAL = 10;                 // секунд между появлениями эха
+const ECHO_STEPS = ECHO_INTERVAL * 60;    // то же в шагах симуляции (600)
+
+// ---------- Описание уровня ----------
+// Все прямоугольники заданы как {x, y, w, h}. Координата y растёт вниз.
+const level = {
+  platforms: [
+    { x: 0,   y: 500, w: 960, h: 40 },  // пол на всю ширину
+    { x: 360, y: 440, w: 26,  h: 60 },  // невысокая стенка — нужно перепрыгнуть
+    { x: 800, y: 440, w: 160, h: 60 },  // приподнятая площадка у выхода
+  ],
+  button: { x: 160, y: 486, w: 96, h: 14, pressed: false }, // нажимная плита
+  door:   { x: 560, y: 380, w: 22, h: 120 },                // дверь, перекрывающая проход
+  goal:   { x: 872, y: 380, w: 44, h: 60 },                 // выход (портал)
+  spawn:  { x: 70,  y: 472 },                               // точка появления игрока
+  doorOpen: 0,                                              // визуальная доля открытия двери 0..1
+};
+
+// ---------- Состояние игры ----------
+let player, history, echoes, step, state, finalSteps;
+let tNow = 0; // время для анимаций (секунды)
+
+// player  — текущий игрок
+// history — массив позиций игрока по кадрам: [{x, y, face}, ...]
+// echoes  — массив эхо: [{spawnStep}], позиция берётся из history со сдвигом
+// step    — счётчик шагов симуляции
+// state   — 'start' | 'play' | 'win'
+
+function reset() {
+  player = { x: level.spawn.x, y: level.spawn.y, vx: 0, vy: 0, onGround: false, face: 1 };
+  history = [];
+  echoes = [];
+  step = 0;
+  level.button.pressed = false;
+  level.doorOpen = 0;
+  finalSteps = 0;
+}
+
+// ---------- Ввод (клавиатура + сенсор) ----------
+const keys = { left: false, right: false, jump: false };
+
+const keyMap = {
+  ArrowLeft: 'left', a: 'left', A: 'left', ф: 'left', Ф: 'left',
+  ArrowRight: 'right', d: 'right', D: 'right', в: 'right', В: 'right',
+  ArrowUp: 'jump', w: 'jump', W: 'jump', ц: 'jump', Ц: 'jump', ' ': 'jump',
+};
+
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'r' || e.key === 'R' || e.key === 'к' || e.key === 'К') { restart(); return; }
+  const k = keyMap[e.key];
+  if (k) { keys[k] = true; e.preventDefault(); }
+});
+window.addEventListener('keyup', (e) => {
+  const k = keyMap[e.key];
+  if (k) { keys[k] = false; e.preventDefault(); }
+});
+
+// Сенсорные кнопки: нажатие включает соответствующий "ключ"
+document.querySelectorAll('.tbtn').forEach((el) => {
+  const k = el.dataset.key;
+  const on  = (e) => { e.preventDefault(); keys[k] = true;  el.classList.add('active'); };
+  const off = (e) => { e.preventDefault(); keys[k] = false; el.classList.remove('active'); };
+  el.addEventListener('pointerdown', on);
+  el.addEventListener('pointerup', off);
+  el.addEventListener('pointercancel', off);
+  el.addEventListener('pointerleave', off);
+});
+
+// ---------- Вспомогательные функции столкновений ----------
+// Пересекаются ли прямоугольник (ax,ay,aw,ah) и объект b={x,y,w,h}
+function overlap(ax, ay, aw, ah, b) {
+  return ax < b.x + b.w && ax + aw > b.x && ay < b.y + b.h && ay + ah > b.y;
+}
+
+// ---------- Шаг симуляции (фиксированный шаг времени = стабильная физика) ----------
+function update() {
+  // 1. Горизонтальная скорость из нажатых клавиш
+  const dir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+  player.vx = dir * MOVE;
+  if (dir !== 0) player.face = dir; // запоминаем, куда смотрит персонаж
+
+  // 2. Прыжок — только если стоим на земле
+  if (keys.jump && player.onGround) { player.vy = JUMP; player.onGround = false; }
+
+  // 3. Гравитация
+  player.vy += GRAVITY * DT;
+  if (player.vy > MAX_FALL) player.vy = MAX_FALL;
+
+  // 4. Собираем "твёрдые" тела. Дверь твёрдая, пока кнопка НЕ нажата.
+  const solids = level.platforms.slice();
+  if (!level.button.pressed) solids.push(level.door);
+
+  // 5. Движение по X + разрешение столкновений (методом минимального выталкивания)
+  player.x += player.vx * DT;
+  for (const s of solids) {
+    if (overlap(player.x, player.y, PW, PH, s)) {
+      const penLeft  = (player.x + PW) - s.x;   // насколько зашли с левой стороны
+      const penRight = (s.x + s.w) - player.x;  // ...с правой
+      if (penLeft < penRight) player.x = s.x - PW;   // вытолкнуть влево
+      else                    player.x = s.x + s.w;  // вытолкнуть вправо
+    }
+  }
+  if (player.x < 0) player.x = 0;
+  if (player.x + PW > W) player.x = W - PW;
+
+  // 6. Движение по Y + разрешение (по знаку скорости определяем землю)
+  player.onGround = false;
+  player.y += player.vy * DT;
+  for (const s of solids) {
+    if (overlap(player.x, player.y, PW, PH, s)) {
+      if (player.vy > 0) { player.y = s.y - PH; player.onGround = true; player.vy = 0; } // приземление сверху
+      else if (player.vy < 0) { player.y = s.y + s.h; player.vy = 0; }                   // удар головой снизу
+    }
+  }
+  if (player.y + PH > H) { player.y = H - PH; player.onGround = true; player.vy = 0; }
+
+  // 7. Запись позиции в историю — именно по ней будут двигаться эхо
+  history.push({ x: player.x, y: player.y, face: player.face });
+
+  // 8. Появление нового эха каждые ECHO_STEPS шагов (10 секунд)
+  step++;
+  if (step % ECHO_STEPS === 0) echoes.push({ spawnStep: step });
+
+  // 9. Проверка кнопки: нажата, если на ней стоит игрок ИЛИ любое эхо
+  let pressed = overlap(player.x, player.y, PW, PH, level.button);
+  for (const e of echoes) {
+    const p = history[step - e.spawnStep]; // позиция эха = запись из прошлого
+    if (p && overlap(p.x, p.y, PW, PH, level.button)) { pressed = true; break; }
+  }
+  level.button.pressed = pressed;
+
+  // 10. Плавная анимация открытия/закрытия двери (только визуал)
+  const target = level.button.pressed ? 1 : 0;
+  level.doorOpen += (target - level.doorOpen) * 0.25;
+
+  // 11. Достигли выхода — победа
+  if (overlap(player.x, player.y, PW, PH, level.goal)) {
+    finalSteps = step;
+    win();
+  }
+}
+
+// =========================================================================
+//   ОТРИСОВКА
+// =========================================================================
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let dpr = 1;
+
+// Настраиваем размер буфера canvas под плотность пикселей экрана (чёткая картинка)
+function setupCanvas() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+}
+setupCanvas();
+window.addEventListener('resize', setupCanvas);
+
+// Скруглённый прямоугольник
+function roundRect(x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+// Рисуем персонажа (используется и для игрока, и для эха)
+function drawCharacter(x, y, fill, alpha, face, isEcho) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  // мягкая тень под ногами
+  ctx.globalAlpha = alpha * 0.35;
+  ctx.fillStyle = '#000';
+  ctx.beginPath();
+  ctx.ellipse(x + PW / 2, y + PH + 2, PW * 0.55, 4, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = alpha;
+
+  // тело
+  ctx.fillStyle = fill;
+  if (isEcho) {
+    ctx.shadowColor = fill; ctx.shadowBlur = 18;
+  } else {
+    ctx.shadowColor = 'rgba(255,180,84,0.5)'; ctx.shadowBlur = 16;
+  }
+  roundRect(x, y, PW, PH, 7);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  // контур у эха, чтобы оно читалось на фоне
+  if (isEcho) {
+    ctx.strokeStyle = fill; ctx.globalAlpha = alpha + 0.25; ctx.lineWidth = 1.5;
+    roundRect(x + 0.75, y + 0.75, PW - 1.5, PH - 1.5, 6); ctx.stroke();
+    ctx.globalAlpha = alpha;
+  }
+
+  // глаза (смотрят в направлении движения) — добавляют характер
+  const eyeY = y + PH * 0.36;
+  const shift = face * 2.2;
+  ctx.fillStyle = isEcho ? 'rgba(10,14,22,0.7)' : '#241a0c';
+  for (const ex of [x + PW * 0.30, x + PW * 0.62]) {
+    ctx.beginPath();
+    ctx.arc(ex + shift, eyeY, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// Фоновая сетка — атмосфера "координат времени"
+function drawGrid() {
+  ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = 0; x <= W; x += 40) { ctx.moveTo(x, 0); ctx.lineTo(x, H); }
+  for (let y = 0; y <= H; y += 40) { ctx.moveTo(0, y); ctx.lineTo(W, y); }
+  ctx.stroke();
+}
+
+function render() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); // работаем в логических координатах 960×540
+
+  // фон
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, '#11162400'); bg.addColorStop(0, '#141a2b'); bg.addColorStop(1, '#0b0d14');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  drawGrid();
+
+  // --- выход (пульсирующий портал) ---
+  const gx = level.goal.x + level.goal.w / 2;
+  const gy = level.goal.y + level.goal.h / 2;
+  const pulse = 0.5 + 0.5 * Math.sin(tNow * 3);
+  ctx.save();
+  ctx.shadowColor = 'rgba(123,242,192,0.8)'; ctx.shadowBlur = 30 + pulse * 20;
+  ctx.strokeStyle = '#7bf2c0'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(gx, gy, 22 + pulse * 4, 0, Math.PI * 2); ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = 'rgba(123,242,192,0.18)';
+  ctx.beginPath(); ctx.arc(gx, gy, 14, 0, Math.PI * 2); ctx.fill();
+  // вращающееся внутреннее кольцо
+  ctx.strokeStyle = 'rgba(123,242,192,0.7)'; ctx.lineWidth = 2;
+  ctx.setLineDash([5, 7]); ctx.lineDashOffset = -tNow * 30;
+  ctx.beginPath(); ctx.arc(gx, gy, 9, 0, Math.PI * 2); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  // --- платформы ---
+  for (const p of level.platforms) {
+    ctx.fillStyle = '#252c3e';
+    roundRect(p.x, p.y, p.w, p.h, 6); ctx.fill();
+    // верхняя подсветка
+    ctx.fillStyle = 'rgba(255,255,255,0.07)';
+    roundRect(p.x, p.y, p.w, 3, 2); ctx.fill();
+  }
+
+  // --- кнопка ---
+  const b = level.button;
+  if (b.pressed) {
+    ctx.save();
+    ctx.shadowColor = 'rgba(123,242,192,0.9)'; ctx.shadowBlur = 22;
+    ctx.fillStyle = '#7bf2c0';
+    roundRect(b.x, b.y + 6, b.w, b.h - 6, 4); ctx.fill(); // вдавленная плита
+    ctx.restore();
+  } else {
+    ctx.fillStyle = '#4a5168'; // спокойный серый, когда кнопка не нажата
+    roundRect(b.x, b.y, b.w, b.h, 4); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.10)';
+    roundRect(b.x, b.y, b.w, 4, 2); ctx.fill();
+  }
+
+  // --- дверь (сдвигается вверх при открытии) ---
+  const d = level.door;
+  const doorY = d.y - level.doorOpen * (d.h + 6); // визуально уезжает в потолок
+  // направляющая (паз), где стоит дверь
+  ctx.fillStyle = 'rgba(255,255,255,0.05)';
+  roundRect(d.x - 2, d.y - 2, d.w + 4, d.h + 4, 4); ctx.fill();
+  // само полотно двери
+  const doorColor = level.button.pressed ? 'rgba(123,242,192,0.5)' : '#ff6b6b';
+  ctx.save();
+  ctx.globalAlpha = 0.95;
+  if (!level.button.pressed) { ctx.shadowColor = 'rgba(255,107,107,0.6)'; ctx.shadowBlur = 14; }
+  ctx.fillStyle = doorColor;
+  roundRect(d.x, doorY, d.w, d.h, 4); ctx.fill();
+  // насечки на двери
+  ctx.fillStyle = 'rgba(0,0,0,0.18)';
+  for (let i = 1; i < 5; i++) ctx.fillRect(d.x + 3, doorY + d.h * i / 5, d.w - 6, 2);
+  ctx.restore();
+
+  // --- эхо (рисуем все призраки) ---
+  echoes.forEach((e, i) => {
+    const p = history[step - e.spawnStep];
+    if (!p) return;
+    const a = 0.32 - i * 0.04; // более старые эхо чуть прозрачнее
+    drawCharacter(p.x, p.y, '#73d6ff', Math.max(0.16, a), p.face, true);
+  });
+
+  // --- игрок ---
+  if (player) drawCharacter(player.x, player.y, '#ffb454', 1, player.face, false);
+}
+
+// =========================================================================
+//   ГЛАВНЫЙ ЦИКЛ (фиксированный шаг + плавная отрисовка)
+// =========================================================================
+let last = performance.now();
+let acc = 0;
+
+function frame(now) {
+  tNow = now / 1000;
+  let delta = now - last;
+  last = now;
+  if (delta > 200) delta = 200; // защита от "скачка" при возврате на вкладку
+
+  if (state === 'play') {
+    acc += delta;
+    // выполняем столько шагов физики, сколько накопилось — игра идёт одинаково на любом FPS
+    while (acc >= STEP_MS) { update(); acc -= STEP_MS; }
+    updateHUD();
+  }
+
+  render();
+  requestAnimationFrame(frame);
+}
+
+// ---------- Обновление интерфейса ----------
+const elTimer = document.getElementById('timer');
+const elEcho = document.getElementById('echoCount');
+const elHint = document.getElementById('hint');
+
+function updateHUD() {
+  const left = (ECHO_STEPS - (step % ECHO_STEPS)) / 60; // секунд до следующего эха
+  elTimer.textContent = left.toFixed(1) + 'с';
+  elEcho.textContent = 'Эхо: ' + echoes.length;
+  // прячем подсказку после появления первого эха
+  elHint.style.opacity = echoes.length > 0 ? '0' : '1';
+}
+
+// ---------- Управление состояниями (старт / победа / рестарт) ----------
+const startScreen = document.getElementById('startScreen');
+const winScreen = document.getElementById('winScreen');
+
+function startGame() {
+  reset();
+  state = 'play';
+  startScreen.classList.add('hidden');
+  winScreen.classList.add('hidden');
+  elHint.style.opacity = '1';
+}
+
+function restart() {
+  reset();
+  state = 'play';
+  winScreen.classList.add('hidden');
+  startScreen.classList.add('hidden');
+  elHint.style.opacity = '1';
+}
+
+function win() {
+  state = 'win';
+  const secs = (finalSteps / 60).toFixed(1);
+  document.getElementById('winStats').textContent =
+    `Время: ${secs}с · Эхо использовано: ${echoes.length}`;
+  winScreen.classList.remove('hidden');
+}
+
+document.getElementById('startBtn').addEventListener('click', startGame);
+document.getElementById('replayBtn').addEventListener('click', startGame);
+document.getElementById('restart').addEventListener('click', restart);
+
+// ---------- Запуск ----------
+reset();
+state = 'start';
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
